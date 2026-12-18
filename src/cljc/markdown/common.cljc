@@ -245,7 +245,7 @@
        (-> text'
            (string/replace #"\-\-\-" "&mdash;")
            (string/replace #"\-\-" "&ndash;")
-           (string/replace #"<code>.*</code>"
+           (string/replace #"<code>.*?</code>"
                            (fn [s](-> s
                                       (string/replace #"&mdash;" "---")
                                       (string/replace #"&ndash;" "--"))))
