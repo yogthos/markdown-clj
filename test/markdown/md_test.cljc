@@ -796,6 +796,12 @@
 (deftest m-dash
   (is (= "<p>boo &mdash; bar</p>" (entry-function "boo --- bar"))))
 
+(deftest dashes-between-code-spans
+  (is (= "<p><code>--flag</code> &ndash; <code>a---b</code></p>"
+         (entry-function "`--flag` -- `a---b`")))
+  (is (= "<p><code>a--b</code> &mdash; <code>--flag</code></p>"
+         (entry-function "<code>a--b</code> --- <code>--flag</code>"))))
+
 (deftest inhibit-simple
   (is (= "<p>_abc_</p>" (entry-function "$_abc_$" :inhibit-separator "$"))))
 
