@@ -122,6 +122,20 @@
       (recur (first starts) true (rest starts))
       starts)))
 
+(defn- spaced-italics
+  "Pair single underscores at whitespace or line boundaries. Earlier
+   transformers may already have wrapped the text in tags, e.g. a heading."
+  [text starts]
+  (let [boundary? (fn [i tag-edge]
+                    (let [ch (nth text i nil)]
+                      (or (nil? ch) (= ch tag-edge) (string/blank? (str ch)))))]
+    (loop [[i & more] starts opening nil pairs []]
+      (cond
+        (nil? i) pairs
+        (and opening (boundary? (inc i) \<)) (recur more nil (conj pairs opening i))
+        (boundary? (dec i) \>) (recur more i pairs)
+        :else (recur more opening pairs)))))
+
 (defn make-separator
   "Return a transformer to
    - find all the chunks of the string delimited by the `separator`,
@@ -141,7 +155,10 @@
          [text state] ; No changes in code blocks
          (loop [out    []  ;the pieces of the result, joined at the end
                 pos    0  ;where the text that is not in `out` yet starts
-                starts (run-starts text first-sep-char sep-length)  ;the separators not used yet
+                starts (let [runs (run-starts text first-sep-char sep-length)]
+                         (if (and (= separator "_") (:space-delimited-italics? state))
+                           (spaced-italics text runs)
+                           runs))
                 state  state]
            ;; the first two separators left are a pair, `starts` becomes the rest
            (let [[opening closing & starts] (drop-in-tag text pos starts)]
