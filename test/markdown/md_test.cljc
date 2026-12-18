@@ -233,6 +233,19 @@
 (deftest italics
   (is (= "<p><i>foo</i></p>" (entry-function "_foo_"))))
 
+(deftest space-delimited-italics
+  (is (= "<p>foo<i>bar</i>baz</p>" (entry-function "foo_bar_baz")))
+  (is (= "<p>foo_bar_baz</p>"
+         (entry-function "foo_bar_baz" :space-delimited-italics? true)))
+  (is (= "<p><i>one</i> file_name <i>two_words</i></p>"
+         (entry-function "_one_ file_name _two_words_" :space-delimited-italics? true)))
+  (is (= "<h1><i>Title</i></h1>"
+         (entry-function "# _Title_" :space-delimited-italics? true)))
+  (is (= "<p>https://example.org/a_b_c <i>end</i></p>"
+         (entry-function "https://example.org/a_b_c _end_" :space-delimited-italics? true)))
+  (is (= "<p>a_b_ _c_d <em>em</em> <b>bold</b></p>"
+         (entry-function "a_b_ _c_d *em* __bold__" :space-delimited-italics? true))))
+
 (deftest strong
   (is (= "<p><strong>foo</strong></p>" (entry-function "**foo**"))))
 

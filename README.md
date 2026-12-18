@@ -140,6 +140,17 @@ Date: October 31, 2015
  :html "<h1>Hello!</h1>"}
 ```
 
+### Underscores inside words
+
+By default, `foo_bar_baz` renders with `bar` in italics. Pass
+`:space-delimited-italics? true` to require whitespace or a line boundary
+before the opening underscore and after the closing underscore.
+
+```clojure
+(md-to-html-string "file_name _two_words_" :space-delimited-italics? true)
+;; => "<p>file_name <i>two_words</i></p>"
+```
+
 ### Selectively inhibiting the Parser
 
 If you pass `:inhibit-separator "some-string"`, then any text within occurrences of `some-string` will be output verbatim, eg:
