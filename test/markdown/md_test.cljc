@@ -347,6 +347,16 @@
   (is (= "<ul><li>Foo<ol><li>Bar</li></ol></li></ul>"
          (entry-function "* Foo\n 1. Bar"))))
 
+(deftest ol-then-ul-are-separate-lists
+  (is (= "<ol><li>one</li><li>two</li></ol><ul><li>three</li><li>four</li></ul>"
+         (entry-function "1. one\n2. two\n\n* three\n* four")))
+  (is (= "<ul><li>one</li><li>two</li></ul><ol><li>three</li><li>four</li></ol>"
+         (entry-function "* one\n* two\n\n1. three\n2. four")))
+  (is (= "<ol><li>a</li></ol><ul><li>b</li></ul>"
+         (entry-function "1. a\n* b")))
+  (is (= "<ul><li>Foo<ol><li>Bar</li></ol><ul><li>Baz</li></ul></li><li>Qux</li></ul>"
+         (entry-function "* Foo\n 1. Bar\n * Baz\n* Qux"))))
+
 (deftest multilist
   (is (=
         "<ul><li>foo</li><li>bar<ul><li>baz<ol><li>foo</li><li>bar</li></ol></li><li>fuzz<ul><li>blah</li><li>blue</li></ul></li></ul></li><li>brass</li></ul>"

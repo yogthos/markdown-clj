@@ -34,8 +34,15 @@
       [(str "<" (name row-type) "><li>" content)
        (update-in state [:lists] conj [row-type num-indents content-col])]
 
+      (and (= num-indents indents) (= row-type list-type))
+      [(str "</li><li>" content) state]
+
+      ;; a marker of the other list type at the same level ends the open list
+      ;; and starts a new one, so `1.` items followed by `*` items are two lists
       (= num-indents indents)
-      [(str "</li><li>" content) state])
+      [(str (close-lists [[list-type]]) "<" (name row-type) "><li>" content)
+       (assoc state :lists (conj (vec (butlast (:lists state)))
+                                 [row-type num-indents content-col]))])
 
     [(str "<" (name row-type) "><li>" content)
      (assoc state :lists [[row-type num-indents content-col]])]))
