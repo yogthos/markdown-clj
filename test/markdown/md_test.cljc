@@ -672,6 +672,9 @@
   (is (= "<p><a href=\"http://foo\">http://foo</a> <a href=\"https://bar/baz\">https://bar/baz</a> <a href=\"http://foo/bar\">foo bar</a></p>"
          (entry-function "<http://foo> <https://bar/baz> <a href=\"http://foo/bar\">foo bar</a>")))
 
+  (is (= "<p><a href=\"https://www.page.com/Bob's-page\">https://www.page.com/Bob's-page</a></p>"
+         (entry-function "<https://www.page.com/Bob's-page>")))
+
   #?(:bb nil :org.babashka/nbb nil
      :default
      (is (= "<p><a href=\"mailto:abc@google.com\">abc@google.com</a></p>"
