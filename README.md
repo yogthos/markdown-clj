@@ -85,6 +85,27 @@ Specifying `:pre-style` will override the default pre class formatting.
 </code></pre>
 ```
 
+### Link and image attributes
+
+Use `:attributes` to add HTML attributes to generated links (`:a`) and images
+(`:img`). This example marks links as `nofollow` and loads images lazily.
+
+```clojure
+(md-to-html-string "[read](/doc) ![photo](/photo.jpg)"
+                   :attributes {:a {:rel "nofollow" :target "_blank"}
+                                :img {:loading "lazy"}})
+```
+```xml
+<p><a href='/doc' rel="nofollow" target="_blank">read</a> <img src="/photo.jpg" alt="photo" loading="lazy" /></p>
+```
+
+This includes reference links, automatic URLs and email addresses, and footnote
+links in both directions. The parser escapes attribute values and keeps any
+attributes it already generated, such as `href`, `src`, `alt` and explicit titles.
+It does not add attributes to raw HTML in the input. If you list the transformers
+yourself with `:replacement-transformers`, keep `render-attributes` near the end,
+as in `transformer-vector`.
+
 ### Reference style links
 
 The parser defaults to using inline reference for performance reasons, to enable reference style links pass in the `:reference-links? true` option:
@@ -307,6 +328,7 @@ console.log(markdown.core.mdToHtml("##This is a heading\nwith a paragraph follow
 
 // With keyword arguments
 console.log(markdown.core.mdToHtml("##This is a heading\nwith a paragraph following it", "heading-anchors", true));
+console.log(markdown.core.mdToHtml("[read](/doc)", "attributes", {a: {rel: "nofollow"}}));
 
 ```
 

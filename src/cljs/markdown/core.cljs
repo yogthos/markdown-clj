@@ -2,7 +2,7 @@
   (:require [markdown.common
              :refer [*substring* *inhibit-separator*]]
             [markdown.links
-             :refer [parse-references parse-footnotes]]
+             :refer [parse-references parse-footnotes render-attributes]]
             [markdown.transformers
              :refer [transformer-vector footer parse-metadata-headers]]))
 
@@ -33,7 +33,11 @@
             markdown.transformers/*formatter* format]
     (let [params      (some->> params
                                (partition 2)
-                               (reduce (fn [m [k v]] (assoc m (keyword k) v)) {}))
+                               (reduce (fn [m [k v]]
+                                         (let [k (keyword k)]
+                                           (assoc m k (if (and (= k :attributes) (not (map? v)))
+                                                        (js->clj v :keywordize-keys true)
+                                                        v)))) {}))
           lines       (.split (str text "\n") #"\r?\n")
           html        (goog.string.StringBuffer. "")
           references  (when (:reference-links? params) (parse-references lines))
@@ -60,7 +64,8 @@
             (recur more
                    (assoc (transformer html line (first more) (dissoc state :skip-next-line?))
                      :last-line-empty? (empty? (.trim line))))
-            (transformer (.append html (footer (:footnotes state))) line "" (assoc state :eof true)))))
+            (let [[notes] (render-attributes (footer (:footnotes state) state) state)]
+              (transformer (.append html notes) line "" (assoc state :eof true))))))
       {:metadata metadata :html (.toString html)})))
 
 (defn md->html [text & params]

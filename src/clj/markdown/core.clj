@@ -81,7 +81,7 @@
                        (.readLine rdr)
                        (assoc (transformer line next-line (dissoc state :skip-next-line?))
                          :last-line-empty? (empty? (.trim line))))
-                (transformer (footer (:footnotes state)) nil (assoc state :eof true))))))
+                (transformer (footer (:footnotes state) state) nil (assoc state :eof true))))))
         (.flush wrt)
         metadata))))
 
