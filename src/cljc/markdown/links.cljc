@@ -10,7 +10,8 @@
               bold
               em
               italics
-              strikethrough]]))
+              strikethrough
+              thaw-strings]]))
 
 (def ^:private attribute-escapes
   {\& "&amp;" \< "&lt;" \> "&gt;" \" "&quot;" \' "&#39;"})
@@ -46,19 +47,51 @@
      text)
    state])
 
+(def ^:private default-protocols
+  {:a   #{"http" "https" "mailto"}
+   :img #{"http" "https" "data"}})
+
+(defn- allowed-url?
+  "Whether a link (:a) or an image (:img) may point to `url`: a relative address,
+  or one with a default protocol or one from the :additional-protocols option."
+  [tag url {:keys [additional-protocols] :as state}]
+  (let [[url] (thaw-strings (string/join url) state)
+        ;; Browsers decode character references before they look for a protocol.
+        ;; A slash, question mark or hash before a colon rules out a protocol.
+        ;; Treat all three alike here, leaving the original URL intact for output.
+        url (-> url
+                (string/replace #"&colon;|&#0*58(?![0-9]);?|&#[xX]0*3[aA](?![0-9a-fA-F]);?" ":")
+                (string/replace #"&(?:num|sol|quest);|&#0*(?:35|47|63)(?![0-9]);?|&#[xX]0*(?:23|[23][fF])(?![0-9a-fA-F]);?" "/")
+                ;; Ignore the # in other numeric character references.
+                (string/replace #"&#(?=[0-9]|[xX][0-9a-fA-F])" "&"))
+        [_ protocol] (re-find #"^([^:/?#]*):" url)]
+    (or (nil? protocol)
+        (contains? (into (default-protocols tag)
+                         (map (comp string/lower-case name) additional-protocols))
+                   (string/lower-case protocol)))))
+
 (defn href [text link state]
-  (let [[link title] (split-with (partial not= \space) link)]
+  (let [[link title] (split-with (partial not= \space) link)
+        allowed? (allowed-url? :a link state)
+        ;; A title is written as it stands and could bring its own href along.
+        title (when allowed? (seq title))]
     (freeze-string
-     (seq "<a href='") link (seq "'")
-     (when (seq title) (str " title=" (string/join (rest title))))
-     (tag-end state :a (when (seq title) "title"))
+     "<a" (when allowed? [" href='" link "'"])
+     (when title (str " title=" (string/join (rest title))))
+     (tag-end state :a (when title "title"))
      text (seq "</a>") state)))
 
+(defn- escape-alt [alt state]
+  (let [[text] (thaw-strings (string/join alt) state)]
+    (string/replace text "\"" "&quot;")))
+
 (defn img [alt url state & [title]]
-  (freeze-string
-    (seq "<img src=\"") url (seq "\" alt=\"") alt "\""
-    (when (seq title) (str " title=" (string/join title)))
-    (tag-end state :img (when (seq title) "title")) state))
+  (let [allowed? (allowed-url? :img url state)
+        title (when allowed? (seq title))]
+    (freeze-string
+      "<img" (when allowed? [" src=\"" url "\""]) " alt=\"" (escape-alt alt state) "\""
+      (when title (str " title=" (string/join title)))
+      (tag-end state :img (when title "title")) state)))
 
 (defn handle-img-link [xs state]
   (if (= [\[ \! \[] (take 3 xs))
@@ -145,8 +178,11 @@
 
 (defn replace-reference-link [references reference & [state]]
   (let [[title id] (string/split reference #"\]\s*" 2)
-        [link alt] (get references id)]
-    (str "<a href='" link "'" (when alt (str " title='" (subs alt 1 (dec (count alt))) "'"))
+        [link alt] (get references id)
+        allowed? (allowed-url? :a link state)
+        alt (when allowed? alt)]
+    (str "<a" (when allowed? (str " href='" link "'"))
+         (when alt (str " title='" (subs alt 1 (dec (count alt))) "'"))
          (tag-end state :a (when alt "title"))
          (subs title 1) "</a>")))
 
@@ -241,8 +277,10 @@
       [text state])))
 
 (defn make-image-reference [src alt title & [state]]
-  (let [title-text (str (if title (str "\" title=" (string/join title) "") "\""))]
-    (str "<img src=\"" src "\" alt=\"" alt title-text
+  (let [allowed? (allowed-url? :img src state)
+        title (when allowed? title)]
+    (str "<img" (when allowed? (str " src=\"" src "\"")) " alt=\"" (escape-alt alt state) "\""
+         (when title (str " title=" (string/join title)))
          (tag-end state :img (when title "title")))))
 
 (defn image-reference-link [text {:keys [references] :as state}]

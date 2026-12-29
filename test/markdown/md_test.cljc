@@ -1,6 +1,6 @@
 (ns markdown.md-test
   (:require #?(:cljs [goog.string])
-            [clojure.test :refer [deftest is]]
+            [clojure.test :refer [deftest is testing]]
             [markdown.core :as markdown]
             [markdown.tables :as tables]))
 
@@ -588,6 +588,67 @@
          (entry-function "![alt][id]\n\n[id]: pic \"Doc\""
                          :reference-links? true
                          :attributes {:img {:loading "lazy" :src "other" :alt "other"}}))))
+
+(deftest link-protocols
+  (is (= "<p><a>click me</a></p>"
+         (entry-function "[click me](javascript:window.onerror=alert;throw%20document.URL)")))
+  (doseq [url ["JaVaScRiPt:test" "java\tscript:test" "javascript&colon;test"
+               "javascript&#58;test" "javascript&#x3A;test" "jav&#x61;script:test"
+               "vbscript:test" "data:text/plain,test" "file:///example.txt" "tel:1234"]]
+    (is (= "<p><a>text</a></p>" (entry-function (str "[text](" url ")"))) url))
+  (doseq [url ["HTTPS://example.com" "mailto:me@example.com" "page.html" "/path:a"
+               "../notes/a:b" "//example.com:8080" "?next=a:b&x=1" "#a:b" "a&#580;b"
+               "guide&#x23;chapter:one" "guide&#47;chapter:one" "guide&#x3F;q=a:b"
+               "guide&sol;chapter:one" "guide&quest;q=a:b" "guide&#chapter:one"]]
+    (is (= (str "<p><a href='" url "'>text</a></p>")
+           (entry-function (str "[text](" url ")"))) url))
+  (testing "text that is escaped or inhibited"
+    (is (= "<p><a href='guide&#35;chapter:one'>go</a></p>"
+           (entry-function "[go](guide\\#chapter:one)")))
+    (is (= "<p><a href='https://example.org/chapter_one'>go</a></p>"
+           (entry-function "[go](https://example.org/%chapter_one%)" :inhibit-separator "%")))
+    (is (= "<p><a>go</a></p>"
+           (entry-function "[go](%javascript:%test)" :inhibit-separator "%"))))
+  (testing "a title cannot bring another address along"
+    (is (= "<p><a>go</a></p>"
+           (entry-function "[go](javascript:test \"A title\" href='/other')"))))
+  (testing "reference links"
+    (is (= "<p><a href='guide&#x2f;chapter:one'>page</a> <img src=\"guide&#63;q=a:b\" alt=\"file\" /></p>"
+           (entry-function "[page][x] ![file][y]\n\n[x]: guide&#x2f;chapter:one\n[y]: guide&#63;q=a:b"
+                           :reference-links? true)))
+    (is (= "<p><a>text</a> <a>id</a></p>"
+           (entry-function "[text][id] [id][]\n\n[id]: javascript:test \"A title\""
+                           :reference-links? true))))
+  (testing "protocols allowed by the caller"
+    (is (= "<p><a href='Tel:1234'>call</a> <a href='/doc'>read</a> <a>text</a></p>"
+           (entry-function "[call](Tel:1234) [read](/doc) [text](javascript:test)"
+                           :additional-protocols ["tel"])))
+    (is (= "<p><a href='tel:1234' title='Title'>call</a></p>"
+           (entry-function "[call][id]\n\n[id]: tel:1234 \"Title\""
+                           :reference-links? true :additional-protocols #{:tel})))))
+
+(deftest image-protocols
+  (doseq [image ["![The \"Enter\" key](ftp://example.org/key.png)"
+                 "![The \"Enter\" key][id]\n\n[id]: ftp://example.org/key.png"]]
+    (is (= "<p><img alt=\"The &quot;Enter&quot; key\" /></p>"
+           (entry-function image :reference-links? true))))
+  (is (= "<p><img src=\"data:image/gif;base64,R0lGODlhAQABAAAAACw=\" alt=\"dot\" /></p>"
+         (entry-function "![dot](data:image/gif;base64,R0lGODlhAQABAAAAACw=)")))
+  (is (= "<p><img alt=\"map\" /></p>"
+         (entry-function "![map](javascript:test \"A title\" src='/other')")))
+  (is (= "<p><a><img alt=\"map\" /></a></p>"
+         (entry-function "[![map](file:///map.png)](javascript:test)")))
+  (is (= "<p><img alt=\"map\" /></p>"
+         (entry-function "![map][id]\n\n[id]: file:///map.png \"A title\""
+                         :reference-links? true)))
+  (is (= "<p><img src=\"cid:map\" alt=\"map\" title=\"A title\" /></p>"
+         (entry-function "![map][id]\n\n[id]: cid:map \"A title\""
+                         :reference-links? true :additional-protocols ["cid"]))))
+
+(deftest attributes-without-an-address
+  (is (= "<p><a rel=\"nofollow\">go</a> <img alt=\"map\" loading=\"lazy\" /></p>"
+         (entry-function "[go](javascript:test) ![map](javascript:test)"
+                         :attributes {:a {:rel "nofollow"} :img {:loading "lazy"}}))))
 
 (deftest styled-link
   (is (= "<p><a href='http://github.com'><em>github</em></a></p>"
