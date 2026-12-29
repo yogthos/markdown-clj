@@ -3,6 +3,8 @@
             [markdown.common
              :refer
              [freeze-string
+              attribute-token
+              escape-delimiter
               gen-token
               strong
               bold
@@ -10,22 +12,53 @@
               italics
               strikethrough]]))
 
+(def ^:private attribute-escapes
+  {\& "&amp;" \< "&lt;" \> "&gt;" \" "&quot;" \' "&#39;"})
+
+(defn- extra-attributes
+  "Render configured attributes, skipping names already supplied by the tag."
+  [state tag reserved]
+  (when-let [attrs (get (:attributes state) tag)]
+    (let [reserved (conj (case tag :a #{"href"} :img #{"src" "alt"}) reserved)]
+      (string/join
+        (for [[k v] attrs
+              :when (and (some? v) (or (keyword? k) (string? k)))
+              :let [attr (name k)]
+              :when (and (re-matches #"[a-zA-Z_:][a-zA-Z0-9_:.-]*" attr)
+                         (not (reserved (string/lower-case attr))))]
+          (str " " attr "=\"" (string/escape (str v) attribute-escapes) "\""))))))
+
+(defn tag-end [state tag & [reserved]]
+  ;; Keep the original opening tag intact for the dash transformer. Insert
+  ;; configured attributes only after Markdown processing is finished.
+  (str (if (= tag :img) " />" ">")
+       (when (seq (get-in state [:attributes tag]))
+         (str escape-delimiter (name tag) ":" reserved escape-delimiter))))
+
+(def ^:private marked-tag-end
+  (re-pattern (str "( />|>)" attribute-token)))
+
+(defn render-attributes [text state]
+  [(if (:attributes state)
+     (string/replace text marked-tag-end
+                     (fn [[_ end tag reserved]]
+                       (str (extra-attributes state (keyword tag) reserved) end)))
+     text)
+   state])
+
 (defn href [text link state]
   (let [[link title] (split-with (partial not= \space) link)]
     (freeze-string
      (seq "<a href='") link (seq "'")
-     (if (not-empty title)
-       (seq (apply str " title=" (string/join (rest title)) ">"))
-       (seq ">"))
+     (when (seq title) (str " title=" (string/join (rest title))))
+     (tag-end state :a (when (seq title) "title"))
      text (seq "</a>") state)))
 
 (defn img [alt url state & [title]]
   (freeze-string
-    (seq "<img src=\"") url (seq "\" alt=\"") alt
-    (if (not-empty title)
-      (seq (apply str "\" title=" (string/join title) " />"))
-      (seq "\" />"))
-    state))
+    (seq "<img src=\"") url (seq "\" alt=\"") alt "\""
+    (when (seq title) (str " title=" (string/join title)))
+    (tag-end state :img (when (seq title) "title")) state))
 
 (defn handle-img-link [xs state]
   (if (= [\[ \! \[] (take 3 xs))
@@ -110,10 +143,12 @@
 (defn parse-references [lines]
   (into {} (map parse-reference-link lines)))
 
-(defn replace-reference-link [references reference]
+(defn replace-reference-link [references reference & [state]]
   (let [[title id] (string/split reference #"\]\s*" 2)
         [link alt] (get references id)]
-    (str "<a href='" link "'" (when alt (str " title='" (subs alt 1 (dec (count alt))) "'")) ">" (subs title 1) "</a>")))
+    (str "<a href='" link "'" (when alt (str " title='" (subs alt 1 (dec (count alt))) "'"))
+         (tag-end state :a (when alt "title"))
+         (subs title 1) "</a>")))
 
 (defn encode-links [links i]
   (second
@@ -123,10 +158,10 @@
       [i {}]
       links)))
 
-(defn parse-links [references links]
+(defn parse-links [references links & [state]]
   (into {} (map
              (fn [[k v]]
-               [k (replace-reference-link references v)])
+               [k (replace-reference-link references v state)])
              links)))
 
 (defn freeze-links [references text state]
@@ -140,7 +175,7 @@
        (fn [s [id link]]
          (string/replace s link id))
        text encoded-links)
-     (update state :frozen-strings merge (parse-links references encoded-links))]))
+     (update state :frozen-strings merge (parse-links references encoded-links state))]))
 
 (defn reference-link [text {:keys [code codeblock references] :as state}]
   (cond
@@ -174,17 +209,19 @@
           {:next-fn-id 1 :processed {} :unprocessed {}}
           lines))
 
-(defn replace-footnote-link [footnotes footnote]
+(defn replace-footnote-link [footnotes footnote & [state]]
   (let [next-fn-id (:next-fn-id footnotes)
         link (str "#fn-" next-fn-id)]
-    (str "<a href='" link "' id='fnref" next-fn-id "'><sup>" next-fn-id "</sup></a>")))
+    (str "<a href='" link "' id='fnref" next-fn-id "'"
+         (tag-end state :a "id")
+         "<sup>" next-fn-id "</sup></a>")))
 
 (defn replace-all-footnote-links [text {:keys [footnotes] :as state}]
   (let [matcher #"\[\^[a-zA-Z:0-9_-]+\]"
         match (re-find matcher text)]
     (if (nil? match)
       [text state]
-      (let [next-text (string/replace-first text matcher (partial replace-footnote-link footnotes))
+      (let [next-text (string/replace-first text matcher #(replace-footnote-link footnotes % state))
             next-state (-> state
                            (update-in [:footnotes :next-fn-id] inc)
                            (assoc-in [:footnotes :processed (get-in state [:footnotes :next-fn-id])]
@@ -203,9 +240,10 @@
     (let [[text state] (replace-all-footnote-links text state)]
       [text state])))
 
-(defn make-image-reference [src alt title]
+(defn make-image-reference [src alt title & [state]]
   (let [title-text (str (if title (str "\" title=" (string/join title) "") "\""))]
-    (str "<img src=\"" src "\" alt=\"" alt title-text " />")))
+    (str "<img src=\"" src "\" alt=\"" alt title-text
+         (tag-end state :img (when title "title")))))
 
 (defn image-reference-link [text {:keys [references] :as state}]
   (if (or (not (:reference-links? state)) (empty? references))
@@ -217,6 +255,6 @@
         (if (seq ms)
           (let [[m alt ref] (first ms)
                 refval (get references ref)
-                im (make-image-reference (first refval) alt (second refval))]
+                im (make-image-reference (first refval) alt (second refval) state)]
             (recur (rest ms) (string/replace new-text m im)))
           [new-text state])))))

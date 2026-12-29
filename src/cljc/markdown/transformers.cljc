@@ -4,6 +4,8 @@
             [markdown.links
              :refer [link
                      image
+                     tag-end
+                     render-attributes
                      reference-link
                      image-reference-link
                      implicit-reference-link
@@ -135,7 +137,7 @@
         #"<https?://[-A-Za-z0-9+&@#/%?=~_()|!:,.;']*[-A-Za-z0-9+&@#/%=~_()|']>"
         #(let [[url frozen-strings] (freeze-string (subs % 1 (dec (count %))) @currently-frozen)]
            (vreset! currently-frozen frozen-strings)
-           (str "<a href=\"" url "\">" url "</a>")))
+           (str "<a href=\"" url "\"" (tag-end state :a) url "</a>")))
        (merge state @currently-frozen)])))
 
 (defn autoemail-transformer [text state]
@@ -153,7 +155,7 @@
         #(let [encoded (->> (subs % 1 (dec (count %)))
                             (map encoder)
                             (apply str))]
-           (str "<a href=\"mailto:" encoded "\">" encoded "</a>"))))
+           (str "<a href=\"mailto:" encoded "\"" (tag-end state :a) encoded "</a>"))))
      state]))
 
 (defn set-line-state [text {:keys [inline-heading] :as state}]
@@ -519,7 +521,7 @@
           :default
           [text state])))
 
-(defn footer [footnotes]
+(defn footer [footnotes & [state]]
   (if (empty? (:processed footnotes))
     ""
     (->> (:processed footnotes)
@@ -529,7 +531,7 @@
             (str footnotes
                  "<li id='fn-" id "'>"
                  (apply str (interpose " " label))
-                 "<a href='#fnref" id "'>&#8617;</a></li>"))
+                 "<a href='#fnref" id "'" (tag-end state :a) "&#8617;</a></li>"))
           "")
          (#(str "<ol class='footnotes'>" % "</ol>")))))
 
@@ -775,4 +777,5 @@
    br
    thaw-strings
    dashes
+   render-attributes
    clear-line-state])

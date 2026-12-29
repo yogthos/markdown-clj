@@ -12,6 +12,11 @@
 (defn gen-token [n]
   (str escape-delimiter n escape-delimiter))
 
+(def attribute-token
+  "Pattern of the marker that holds the place of configured attributes in a tag
+  until markdown.links/render-attributes puts them there."
+  (str escape-delimiter "(a|img):(title|id)?" escape-delimiter))
+
 (defn freeze-string
   "Freezes an output string.  Converts to a placeholder token and puts that into the output.
   Returns the [text, state] pair.  Adds it into the state, the 'frozen-strings' hashmap
@@ -222,6 +227,7 @@
   [text]
   (-> text
     heading-text
+    (string/replace (re-pattern attribute-token) "")
     (string/replace #"\s+" "_")
     string/lower-case
     (as-> $

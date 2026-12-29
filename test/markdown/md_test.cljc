@@ -527,6 +527,68 @@
   (is (= "<p><a href='https://clojure.github.io/core.async/#clojure.core.async/<!'><!</a></p>"
          (entry-function "[<!](https://clojure.github.io/core.async/#clojure.core.async/<!)"))))
 
+(deftest link-attributes
+  (is (= "<p><a href='/doc'>read</a></p>"
+         (entry-function "[read](/doc)" :attributes {:a {}})))
+  #?(:cljs
+     (is (= "<p><a href='/doc' rel=\"nofollow\">read</a></p>"
+            (markdown/mdToHtml "[read](/doc)" "attributes" #js {:a #js {:rel "nofollow"}}))))
+  (is (= "<p><a href='/a--b' rel=\"nofollow\">read</a></p>"
+         (entry-function "[read](/a--b)" :attributes {:a {:rel "nofollow"}})))
+  (is (= "<p><a href='/doc' title=\"Doc\" rel=\"nofollow ugc\" target=\"_blank\"><em>read</em></a></p>"
+         (entry-function "[*read*](/doc \"Doc\")"
+                         :attributes {:a {:rel "nofollow ugc" :target "_blank" :title "Default"}})))
+  (is (= "<p><a href='/doc' data-note=\"&lt;&amp;&gt;&quot;&#39;\">read</a></p>"
+         (entry-function "[read](/doc)"
+                         :attributes {:a {"data-note" "<&>\"'" :HREF "/other" "bad name" "x"}})))
+  (is (= "<p><a href='/doc' title='Doc' rel=\"nofollow\">read</a> <a href='/doc' title='Doc' rel=\"nofollow\">id</a></p>"
+         (entry-function "[read][id] [id][]\n\n[id]: /doc \"Doc\""
+                         :reference-links? true :attributes {:a {:rel "nofollow"}})))
+  (is (= "<p><a href=\"https://example.org\" class=\"link--external\">https://example.org</a> <a href='/raw'>raw</a></p>"
+         (entry-function "<https://example.org> <a href='/raw'>raw</a>"
+                         :attributes {:a {:class "link--external"}})))
+  (is (re-find #"<a href=\"mailto:[^\"]+\" rel=\"nofollow\">"
+               (entry-function "<a@example.org>" :attributes {:a {:rel "nofollow"}})))
+  (is (= (str "<p>Note<a href='#fn-1' id='fnref1' rel=\"nofollow\"><sup>1</sup></a></p>"
+              "<ol class='footnotes'><li id='fn-1'>Text<a href='#fnref1' rel=\"nofollow\">&#8617;</a></li></ol>")
+         (entry-function "Note[^a]\n\n[^a]: Text"
+                         :footnotes? true :attributes {:a {:rel "nofollow"}}))))
+
+(deftest attributes-and-markdown
+  (is (= "<p>Here <i>is <a href=\"https://example.org\" target=\"_blank\">https://example.org</a> text</i>.</p>"
+         (entry-function "Here _is <https://example.org> text_." :attributes {:a {:target "_blank"}})))
+  (is (= (str "<p>Here <i>is <a href='#fn-1' id='fnref1' target=\"_blank\"><sup>1</sup></a> text</i>.</p>"
+              "<ol class='footnotes'><li id='fn-1'>Text<a href='#fnref1' target=\"_blank\">&#8617;</a></li></ol>")
+         (entry-function "Here _is [^a] text_.\n\n[^a]: Text" :footnotes? true :attributes {:a {:target "_blank"}})))
+  (is (= "<p><a href='/doc' title=\"A &mdash; B\" rel=\"nofollow\">x</a></p>"
+         (entry-function "[x](/doc \"A &mdash; B\")" :attributes {:a {:rel "nofollow"}})))
+  (is (= "<p><img src=\"pic\" alt='&mdash;' /></p>"
+         (entry-function "<img src=\"pic\" alt='&mdash;' />" :attributes {:a {:rel "nofollow"}}))))
+
+(deftest attributes-and-heading-anchors
+  (let [markdown  "# Photo ![map][p] <https://example.org>\n\n[p]: /map.png \"Map\""
+        html      #(entry-function markdown :heading-anchors true :reference-links? true :attributes %)
+        heading   #(second (re-find #"<h1 id=\"([^\"]+)\"" %))
+        unchanged (html nil)]
+    (is (string? (heading unchanged)))
+    (is (= unchanged (html {:img {:title "Fallback"}})))
+    (is (= (heading unchanged)
+           (heading (html {:a {:rel "nofollow"} :img {:loading "lazy"}}))))
+    (is (re-find #"title=\"Map\" loading=\"lazy\" />"
+                 (html {:img {:loading "lazy"}})))))
+
+(deftest image-attributes
+  (is (= "<p><img src=\"/p\" alt=\"sale\" title=\"Save $$\" /></p>"
+         (entry-function "![sale][id]\n\n[id]: /p"
+                         :reference-links? true :attributes {:img {:title "Save $$"}})))
+  (is (= "<p><a href='/doc' rel=\"nofollow\"><img src=\"pic\" alt=\"alt\" loading=\"lazy\" /></a></p>"
+         (entry-function "[![alt](pic)](/doc)"
+                         :attributes {:a {:rel "nofollow"} :img {:loading "lazy"}})))
+  (is (= "<p><img src=\"pic\" alt=\"alt\" title=\"Doc\" loading=\"lazy\" /></p>"
+         (entry-function "![alt][id]\n\n[id]: pic \"Doc\""
+                         :reference-links? true
+                         :attributes {:img {:loading "lazy" :src "other" :alt "other"}}))))
+
 (deftest styled-link
   (is (= "<p><a href='http://github.com'><em>github</em></a></p>"
          (entry-function "[*github*](http://github.com)")))
