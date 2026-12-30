@@ -327,7 +327,7 @@
                   "</code></pre>"))
            (-> state
                (dissoc :code :codeblock :codeblock-buf :codeblock-lang)
-               (assoc :last-line-empty? true))])
+               (assoc :last-line-empty? true :unclosed-codeblock? true))])
         ["" (assoc state :codeblock-buf (str codeblock-buf text \newline))])
 
       :default
