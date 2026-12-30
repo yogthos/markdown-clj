@@ -106,6 +106,25 @@ It does not add attributes to raw HTML in the input. If you list the transformer
 yourself with `:replacement-transformers`, keep `render-attributes` near the end,
 as in `transformer-vector`.
 
+### Link protocols
+
+By default, Markdown links and images accept relative URLs, `http` and `https`.
+Links also accept `mailto`, and images also accept `data`. For other protocols
+such as `javascript`, the parser keeps the link text or image description and
+omits the address and title. Use `:additional-protocols` to allow more protocols
+for both links and images in one conversion.
+
+```clojure
+(md-to-html-string "[run](javascript:test) [call](tel:1234)"
+                   :additional-protocols ["tel"])
+```
+```xml
+<p><a>run</a> <a href='tel:1234'>call</a></p>
+```
+
+This does not look at raw HTML in the input. If people you do not trust write the
+Markdown, sanitize the resulting HTML as well.
+
 ### Reference style links
 
 The parser defaults to using inline reference for performance reasons, to enable reference style links pass in the `:reference-links? true` option:

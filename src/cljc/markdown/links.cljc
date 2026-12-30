@@ -5,12 +5,12 @@
              [freeze-string
               attribute-token
               escape-delimiter
-              gen-token
               strong
               bold
               em
               italics
-              strikethrough]]))
+              strikethrough
+              thaw-strings]]))
 
 (def ^:private attribute-escapes
   {\& "&amp;" \< "&lt;" \> "&gt;" \" "&quot;" \' "&#39;"})
@@ -46,19 +46,55 @@
      text)
    state])
 
+(def ^:private default-protocols
+  {:a   #{"http" "https" "mailto"}
+   :img #{"http" "https" "data"}})
+
+(defn- allowed-url?
+  "Whether a link (:a) or an image (:img) may point to `url`: a relative address,
+  or one with a default protocol or one from the :additional-protocols option."
+  [tag url {:keys [additional-protocols] :as state}]
+  (let [[url] (thaw-strings (string/join url) state)
+        ;; Browsers decode character references before they look for a protocol.
+        ;; A slash, question mark or hash before a colon rules out a protocol.
+        ;; Treat all three alike here, leaving the original URL intact for output.
+        url (-> url
+                ;; Browsers drop whitespace in front of an address.
+                string/triml
+                (string/replace #"&colon;|&#0*58(?![0-9]);?|&#[xX]0*3[aA](?![0-9a-fA-F]);?" ":")
+                (string/replace #"&(?:num|sol|quest);|&#0*(?:35|47|63)(?![0-9]);?|&#[xX]0*(?:23|[23][fF])(?![0-9a-fA-F]);?" "/")
+                ;; Ignore the # in other numeric character references.
+                (string/replace #"&#(?=[0-9]|[xX][0-9a-fA-F])" "&"))
+        [_ protocol] (re-find #"^([^:/?#]*):" url)]
+    (or (nil? protocol)
+        (contains? (into (default-protocols tag)
+                         (map (comp string/lower-case name) additional-protocols))
+                   (string/lower-case protocol)))))
+
 (defn href [text link state]
-  (let [[link title] (split-with (partial not= \space) link)]
+  (let [[link title] (split-with (partial not= \space) link)
+        allowed? (allowed-url? :a link state)
+        ;; A title is written as it stands and could bring its own href along.
+        title (when allowed? (seq title))]
     (freeze-string
-     (seq "<a href='") link (seq "'")
-     (when (seq title) (str " title=" (string/join (rest title))))
-     (tag-end state :a (when (seq title) "title"))
+     "<a" (when allowed? [" href='" link "'"])
+     (when title (str " title=" (string/join (rest title))))
+     (tag-end state :a (when title "title"))
      text (seq "</a>") state)))
 
+(defn- escape-quotes [text]
+  (string/replace text "\"" "&quot;"))
+
+(defn- escape-alt [alt state]
+  (escape-quotes (first (thaw-strings (string/join alt) state))))
+
 (defn img [alt url state & [title]]
-  (freeze-string
-    (seq "<img src=\"") url (seq "\" alt=\"") alt "\""
-    (when (seq title) (str " title=" (string/join title)))
-    (tag-end state :img (when (seq title) "title")) state))
+  (let [allowed? (allowed-url? :img url state)
+        title (when allowed? (seq title))]
+    (freeze-string
+      "<img" (when allowed? [" src=\"" url "\""]) " alt=\"" (escape-alt alt state) "\""
+      (when title (str " title=" (string/join title)))
+      (tag-end state :img (when title "title")) state)))
 
 (defn handle-img-link [xs state]
   (if (= [\[ \! \[] (take 3 xs))
@@ -145,37 +181,24 @@
 
 (defn replace-reference-link [references reference & [state]]
   (let [[title id] (string/split reference #"\]\s*" 2)
-        [link alt] (get references id)]
-    (str "<a href='" link "'" (when alt (str " title='" (subs alt 1 (dec (count alt))) "'"))
+        [link alt] (get references id)
+        allowed? (allowed-url? :a link state)
+        alt (when allowed? alt)]
+    (str "<a" (when allowed? (str " href='" link "'"))
+         (when alt (str " title='" (subs alt 1 (dec (count alt))) "'"))
          (tag-end state :a (when alt "title"))
          (subs title 1) "</a>")))
 
-(defn encode-links [links i]
-  (second
-    (reduce
-      (fn [[i encoded] link]
-        [(inc i) (assoc encoded (gen-token i) link)])
-      [i {}]
-      links)))
-
-(defn parse-links [references links & [state]]
-  (into {} (map
-             (fn [[k v]]
-               [k (replace-reference-link references v state)])
-             links)))
-
 (defn freeze-links [references text state]
-  (let [links
-        (re-seq
-          #"\[[^\]]+\]\s*\[[a-zA-Z0-9 \-_\.:/\\]+\]"
-          text)
-        encoded-links
-        (encode-links links ((fnil count []) (:frozen-strings state)))]
-    [(reduce
-       (fn [s [id link]]
-         (string/replace s link id))
-       text encoded-links)
-     (update state :frozen-strings merge (parse-links references encoded-links state))]))
+  (reduce
+    (fn [[text state] link]
+      (let [[token state] (freeze-string (replace-reference-link references link state) state)]
+        [(string/replace text link token) state]))
+    [text state]
+    (distinct
+      (re-seq
+        #"\[[^\]]+\]\s*\[[a-zA-Z0-9 \-_\.:/\\]+\]"
+        text))))
 
 (defn reference-link [text {:keys [code codeblock references] :as state}]
   (cond
@@ -241,9 +264,20 @@
       [text state])))
 
 (defn make-image-reference [src alt title & [state]]
-  (let [title-text (str (if title (str "\" title=" (string/join title) "") "\""))]
-    (str "<img src=\"" src "\" alt=\"" alt title-text
+  (let [allowed? (allowed-url? :img src state)
+        title (when allowed? title)]
+    (str "<img" (when allowed? (str " src=\"" src "\"")) " alt=\"" (escape-quotes alt) "\""
+         (when title (str " title=" (string/join title)))
          (tag-end state :img (when title "title")))))
+
+(defn- freeze-alt
+  "Escape the quotes in frozen parts of `alt` as well, and keep those parts
+  frozen so that the transformers that follow leave them alone."
+  [alt state]
+  (let [[thawed] (thaw-strings alt state)]
+    (if (= alt thawed)
+      [alt state]
+      (freeze-string (escape-quotes thawed) state))))
 
 (defn image-reference-link [text {:keys [references] :as state}]
   (if (or (not (:reference-links? state)) (empty? references))
@@ -251,10 +285,12 @@
     (let [matcher #"!\[([^\]]+)\]\s*(\[[a-zA-Z0-9 ]+\])"
           matches (distinct (re-seq matcher text))]
       (loop [ms matches
-             new-text text]
+             new-text text
+             state state]
         (if (seq ms)
           (let [[m alt ref] (first ms)
+                [alt state] (freeze-alt alt state)
                 refval (get references ref)
                 im (make-image-reference (first refval) alt (second refval) state)]
-            (recur (rest ms) (string/replace new-text m im)))
+            (recur (rest ms) (string/replace new-text m im) state))
           [new-text state])))))
