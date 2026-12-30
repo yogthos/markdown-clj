@@ -672,6 +672,26 @@
              (entry-function (str "%z% ![%q%][id]\n\n" links "\n\n[id]: u.png")
                              :reference-links? true :inhibit-separator "%"))))))
 
+(deftest quotes-in-an-address
+  (is (= "<p><a href='http://example.com/O&#39;Reilly'>a</a></p>"
+         (entry-function "[a](http://example.com/O'Reilly)")))
+  (is (= "<p><a href='http://example.com/O&#39;Reilly--x'>a</a></p>"
+         (entry-function "[a](http://example.com/O'Reilly--x)")))
+  (is (= "<p><a href='/O&#39;Reilly'>a</a></p>"
+         (entry-function "[a](%/O'Reilly%)" :inhibit-separator "%")))
+  (is (= "<p><img src=\"x&quot;onerror=&quot;y\" alt=\"a\" /></p>"
+         (entry-function "![a](x\"onerror=\"y)")))
+  (is (= "<p><a href='/O&#39;Reilly' title='It&#39;s'>a</a> <img src=\"/a&quot;b\" alt=\"i\" /></p>"
+         (entry-function "[a][x] ![i][y]\n\n[x]: /O'Reilly \"It's\"\n[y]: /a\"b"
+                         :reference-links? true))))
+
+(deftest dashes-in-an-address
+  (doseq [[html md] [["<a href='/a--b' title=\"t\">a&ndash;b</a>" "[a--b](/a--b \"t\")"]
+                     ["<a href='/a---b' title='t&ndash;t'>a</a>" "[a][x]\n\n[x]: /a---b \"t--t\""]
+                     ["<img src=\"a--b.png\" alt=\"a\" />" "![a](a--b.png)"]
+                     ["<a href=\"http://x.com/a--b\">http://x.com/a&ndash;b</a>" "<http://x.com/a--b>"]]]
+    (is (= (str "<p>" html "</p>") (entry-function md :reference-links? true)))))
+
 (deftest attributes-without-an-address
   (is (= "<p><a rel=\"nofollow\">go</a> <img alt=\"map\" loading=\"lazy\" /></p>"
          (entry-function "[go](javascript:test) ![map](javascript:test)"

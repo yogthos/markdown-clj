@@ -71,28 +71,31 @@
                          (map (comp string/lower-case name) additional-protocols))
                    (string/lower-case protocol)))))
 
+(defn- escape-quotes [text]
+  (string/replace text "\"" "&quot;"))
+
+(defn- escape-apostrophes [text]
+  (string/replace text "'" "&#39;"))
+
+(defn- thaw-chars [chars state]
+  (first (thaw-strings (string/join chars) state)))
+
 (defn href [text link state]
   (let [[link title] (split-with (partial not= \space) link)
         allowed? (allowed-url? :a link state)
         ;; A title is written as it stands and could bring its own href along.
         title (when allowed? (seq title))]
     (freeze-string
-     "<a" (when allowed? [" href='" link "'"])
+     "<a" (when allowed? [" href='" (escape-apostrophes (thaw-chars link state)) "'"])
      (when title (str " title=" (string/join (rest title))))
      (tag-end state :a (when title "title"))
      text (seq "</a>") state)))
-
-(defn- escape-quotes [text]
-  (string/replace text "\"" "&quot;"))
-
-(defn- escape-alt [alt state]
-  (escape-quotes (first (thaw-strings (string/join alt) state))))
 
 (defn img [alt url state & [title]]
   (let [allowed? (allowed-url? :img url state)
         title (when allowed? (seq title))]
     (freeze-string
-      "<img" (when allowed? [" src=\"" url "\""]) " alt=\"" (escape-alt alt state) "\""
+      "<img" (when allowed? [" src=\"" (escape-quotes (thaw-chars url state)) "\""]) " alt=\"" (escape-quotes (thaw-chars alt state)) "\""
       (when title (str " title=" (string/join title)))
       (tag-end state :img (when title "title")) state)))
 
@@ -184,8 +187,8 @@
         [link alt] (get references id)
         allowed? (allowed-url? :a link state)
         alt (when allowed? alt)]
-    (str "<a" (when allowed? (str " href='" link "'"))
-         (when alt (str " title='" (subs alt 1 (dec (count alt))) "'"))
+    (str "<a" (when allowed? (str " href='" (some-> link escape-apostrophes) "'"))
+         (when alt (str " title='" (escape-apostrophes (subs alt 1 (dec (count alt)))) "'"))
          (tag-end state :a (when alt "title"))
          (subs title 1) "</a>")))
 
@@ -266,7 +269,7 @@
 (defn make-image-reference [src alt title & [state]]
   (let [allowed? (allowed-url? :img src state)
         title (when allowed? title)]
-    (str "<img" (when allowed? (str " src=\"" src "\"")) " alt=\"" (escape-quotes alt) "\""
+    (str "<img" (when allowed? (str " src=\"" (some-> src escape-quotes) "\"")) " alt=\"" (escape-quotes alt) "\""
          (when title (str " title=" (string/join title)))
          (tag-end state :img (when title "title")))))
 

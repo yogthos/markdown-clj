@@ -282,7 +282,7 @@
                            (fn [s](-> s
                                       (string/replace #"&mdash;" "---")
                                       (string/replace #"&ndash;" "--"))))
-           (string/replace #"<a href='[^']*'>"
+           (string/replace #"<a href='[^']*'|<a href=\"[^\"]*\"|<img src=\"[^\"]*\""
                            (fn [s](-> s
                                       (string/replace #"&mdash;" "---")
                                       (string/replace #"&ndash;" "--"))))
