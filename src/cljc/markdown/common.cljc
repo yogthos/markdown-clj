@@ -17,13 +17,23 @@
   until markdown.links/render-attributes puts them there."
   (str escape-delimiter "(a|img):(title|id)?" escape-delimiter))
 
+(defn- unused-token
+  "A token that is not in `frozen` yet. Thawing removes entries and can leave
+  others behind, so the count on its own may give a token that is still in use."
+  [frozen]
+  (loop [n (count frozen)]
+    (let [token (gen-token n)]
+      (if (contains? frozen token)
+        (recur (inc n))
+        token))))
+
 (defn freeze-string
   "Freezes an output string.  Converts to a placeholder token and puts that into the output.
   Returns the [text, state] pair.  Adds it into the state, the 'frozen-strings' hashmap
   So that it can be unfrozen later."
   [& args]
   (let [state (last args)
-        token (gen-token (count (:frozen-strings state)))]
+        token (unused-token (:frozen-strings state))]
     [token (assoc-in state
                      [:frozen-strings token]
                      (reduce str (flatten (drop-last args))))]))

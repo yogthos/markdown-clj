@@ -5,7 +5,6 @@
              [freeze-string
               attribute-token
               escape-delimiter
-              gen-token
               strong
               bold
               em
@@ -60,6 +59,8 @@
         ;; A slash, question mark or hash before a colon rules out a protocol.
         ;; Treat all three alike here, leaving the original URL intact for output.
         url (-> url
+                ;; Browsers drop whitespace in front of an address.
+                string/triml
                 (string/replace #"&colon;|&#0*58(?![0-9]);?|&#[xX]0*3[aA](?![0-9a-fA-F]);?" ":")
                 (string/replace #"&(?:num|sol|quest);|&#0*(?:35|47|63)(?![0-9]);?|&#[xX]0*(?:23|[23][fF])(?![0-9a-fA-F]);?" "/")
                 ;; Ignore the # in other numeric character references.
@@ -81,9 +82,11 @@
      (tag-end state :a (when title "title"))
      text (seq "</a>") state)))
 
+(defn- escape-quotes [text]
+  (string/replace text "\"" "&quot;"))
+
 (defn- escape-alt [alt state]
-  (let [[text] (thaw-strings (string/join alt) state)]
-    (string/replace text "\"" "&quot;")))
+  (escape-quotes (first (thaw-strings (string/join alt) state))))
 
 (defn img [alt url state & [title]]
   (let [allowed? (allowed-url? :img url state)
@@ -186,32 +189,16 @@
          (tag-end state :a (when alt "title"))
          (subs title 1) "</a>")))
 
-(defn encode-links [links i]
-  (second
-    (reduce
-      (fn [[i encoded] link]
-        [(inc i) (assoc encoded (gen-token i) link)])
-      [i {}]
-      links)))
-
-(defn parse-links [references links & [state]]
-  (into {} (map
-             (fn [[k v]]
-               [k (replace-reference-link references v state)])
-             links)))
-
 (defn freeze-links [references text state]
-  (let [links
-        (re-seq
-          #"\[[^\]]+\]\s*\[[a-zA-Z0-9 \-_\.:/\\]+\]"
-          text)
-        encoded-links
-        (encode-links links ((fnil count []) (:frozen-strings state)))]
-    [(reduce
-       (fn [s [id link]]
-         (string/replace s link id))
-       text encoded-links)
-     (update state :frozen-strings merge (parse-links references encoded-links state))]))
+  (reduce
+    (fn [[text state] link]
+      (let [[token state] (freeze-string (replace-reference-link references link state) state)]
+        [(string/replace text link token) state]))
+    [text state]
+    (distinct
+      (re-seq
+        #"\[[^\]]+\]\s*\[[a-zA-Z0-9 \-_\.:/\\]+\]"
+        text))))
 
 (defn reference-link [text {:keys [code codeblock references] :as state}]
   (cond
@@ -279,9 +266,18 @@
 (defn make-image-reference [src alt title & [state]]
   (let [allowed? (allowed-url? :img src state)
         title (when allowed? title)]
-    (str "<img" (when allowed? (str " src=\"" src "\"")) " alt=\"" (escape-alt alt state) "\""
+    (str "<img" (when allowed? (str " src=\"" src "\"")) " alt=\"" (escape-quotes alt) "\""
          (when title (str " title=" (string/join title)))
          (tag-end state :img (when title "title")))))
+
+(defn- freeze-alt
+  "Escape the quotes in frozen parts of `alt` as well, and keep those parts
+  frozen so that the transformers that follow leave them alone."
+  [alt state]
+  (let [[thawed] (thaw-strings alt state)]
+    (if (= alt thawed)
+      [alt state]
+      (freeze-string (escape-quotes thawed) state))))
 
 (defn image-reference-link [text {:keys [references] :as state}]
   (if (or (not (:reference-links? state)) (empty? references))
@@ -289,10 +285,12 @@
     (let [matcher #"!\[([^\]]+)\]\s*(\[[a-zA-Z0-9 ]+\])"
           matches (distinct (re-seq matcher text))]
       (loop [ms matches
-             new-text text]
+             new-text text
+             state state]
         (if (seq ms)
           (let [[m alt ref] (first ms)
+                [alt state] (freeze-alt alt state)
                 refval (get references ref)
                 im (make-image-reference (first refval) alt (second refval) state)]
-            (recur (rest ms) (string/replace new-text m im)))
+            (recur (rest ms) (string/replace new-text m im) state))
           [new-text state])))))

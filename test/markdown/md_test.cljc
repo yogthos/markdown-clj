@@ -599,7 +599,7 @@
   (doseq [url ["HTTPS://example.com" "mailto:me@example.com" "page.html" "/path:a"
                "../notes/a:b" "//example.com:8080" "?next=a:b&x=1" "#a:b" "a&#580;b"
                "guide&#x23;chapter:one" "guide&#47;chapter:one" "guide&#x3F;q=a:b"
-               "guide&sol;chapter:one" "guide&quest;q=a:b" "guide&#chapter:one"]]
+               "guide&sol;chapter:one" "guide&quest;q=a:b" "guide&#chapter:one" "\thttp://example.com"]]
     (is (= (str "<p><a href='" url "'>text</a></p>")
            (entry-function (str "[text](" url ")"))) url))
   (testing "text that is escaped or inhibited"
@@ -644,6 +644,33 @@
   (is (= "<p><img src=\"cid:map\" alt=\"map\" title=\"A title\" /></p>"
          (entry-function "![map][id]\n\n[id]: cid:map \"A title\""
                          :reference-links? true :additional-protocols ["cid"]))))
+
+(deftest image-reference-inhibited-description
+  (doseq [alt ["x^2 y^3" "[q](z)" "a_b_c"]]
+    (is (= (str "<p><img src=\"u.png\" alt=\"" alt "\" /></p>")
+           (entry-function (str "![%" alt "%][id]\n\n[id]: u.png")
+                           :reference-links? true :inhibit-separator "%"))))
+  (is (= "<p><img src=\"u.png\" alt=\"the &quot;x^2&quot; key\" /></p>"
+         (entry-function "![the %\"x^2\"% key][id]\n\n[id]: u.png"
+                         :reference-links? true :inhibit-separator "%")))
+  (is (= "<table><thead><tr><th><img src=\"u.png\" alt=\"a|b\" /></th><th>c</th></tr></thead><tbody><tr><td>d</td><td>e</td></tr></tbody></table>"
+         (entry-function "| ![%a|b%][id] | c |\n|---|---|\n| d | e |\n\n[id]: u.png"
+                         :reference-links? true :inhibit-separator "%"))))
+
+(deftest links-after-leftover-placeholders
+  (let [links "[a](/1) [b](/2) [c](/3) [d](/4)"
+        html  "<p><a href='/1'>a</a> <a href='/2'>b</a> <a href='/3'>c</a> <a href='/4'>d</a></p>"]
+    (testing "the same reference link twice on a line"
+      (is (= (str "<p><a href='/u'>t</a> <a href='/u'>t</a></p>" html)
+             (entry-function (str "[t][id] [t][id]\n\n" links "\n\n[id]: /u")
+                             :reference-links? true))))
+    (testing "inhibited text in an image description"
+      (is (= (str "<p>y z <img src=\"u.png\" alt=\"q\" /></p>" html)
+             (entry-function (str "%y% %z% ![%q%](u.png)\n\n" links)
+                             :inhibit-separator "%")))
+      (is (= (str "<p>z <img src=\"u.png\" alt=\"q\" /></p>" html)
+             (entry-function (str "%z% ![%q%][id]\n\n" links "\n\n[id]: u.png")
+                             :reference-links? true :inhibit-separator "%"))))))
 
 (deftest attributes-without-an-address
   (is (= "<p><a rel=\"nofollow\">go</a> <img alt=\"map\" loading=\"lazy\" /></p>"
