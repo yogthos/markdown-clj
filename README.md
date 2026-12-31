@@ -137,16 +137,17 @@ The parser defaults to using inline reference for performance reasons, to enable
    :reference-links? true)
 ```
 
-To set attributes on a particular link or image, add them after the URL and
-optional title. Quote each value with single or double quotes. You can continue
-the attributes on indented lines.
+To set attributes on a particular link or image, add a Pandoc-style attribute
+block after the URL and optional title. Use `#id` for an id, `.class` for
+classes, and `key=value` or `key="quoted value"` for other attributes. Values
+can be quoted with single or double quotes, and the attribute block can also go
+on the next line.
 
 ```markdown
 See the ![penguin][] in the [field guide][guide].
 
-[penguin]: /penguin.jpg "Penguin" class="img-responsive center-block"
-[guide]: /guide "Field guide" rel="external nofollow"
-         style="color: red;"
+[penguin]: /penguin.jpg "Penguin" {.img-responsive .center-block}
+[guide]: /guide "Field guide" {rel="external nofollow" style="color: red;"}
 ```
 
 The parser escapes attribute values. Attributes on a reference override matching

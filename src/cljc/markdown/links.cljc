@@ -178,33 +178,144 @@
       (string/trim)
       (string/split #"\s+" 2)))
 
-(def ^:private attribute-pattern "([^\\s=]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')")
-(def ^:private leading-attribute (re-pattern (str "^" attribute-pattern "(?:\\s+|$)")))
+(defn- whitespace-char? [c]
+  (contains? #{\space \tab \newline \return} c))
 
-;; Stop at the first closing delimiter followed only by complete attributes.
-(def ^:private title-and-attributes
-  (re-pattern (str "^(\".*?\"|'.*?'|\\(.*?\\))((?:\\s+" attribute-pattern ")*)$")))
+(defn- skip-whitespace [text i]
+  (let [n (count text)]
+    (loop [i i]
+      (if (and (< i n) (whitespace-char? (nth text i)))
+        (recur (inc i))
+        i))))
 
-(defn- parse-attributes [text]
-  (loop [text text attrs []]
-    (if (empty? text)
-      attrs
-      (when-let [[match attr double-quoted single-quoted]
-                 (re-find leading-attribute text)]
-        (when (re-matches attribute-name attr)
-          (recur (subs text (count match))
-                 (conj attrs [attr (or double-quoted single-quoted)])))))))
+(defn- read-attribute-token
+  "Read a token from `text` starting at `i`, stopping at whitespace, braces,
+  or any character in `stop-chars`."
+  [text i stop-chars]
+  (let [n (count text)
+        end (loop [j i]
+              (if (and (< j n)
+                       (not (whitespace-char? (nth text j)))
+                       (not (contains? stop-chars (nth text j)))
+                       (not= \{ (nth text j))
+                       (not= \} (nth text j)))
+                (recur (inc j))
+                j))]
+    (when (> end i)
+      [(subs text i end) end])))
 
-(defn- continuation-attributes [line]
-  (when (and line (re-find #"^\s+" line))
-    (seq (parse-attributes (string/trim line)))))
+(defn- read-quoted-attribute-value [text i quote]
+  (let [n (count text)]
+    (loop [j (inc i) buf []]
+      (when (< j n)
+        (let [c (nth text j)]
+          (cond
+            (= c \\) (when (< (inc j) n)
+                       (recur (+ j 2) (conj buf (nth text (inc j)))))
+            (= c quote) [(apply str buf) (inc j)]
+            :else (recur (inc j) (conj buf c))))))))
+
+(defn- read-attribute-value [text i]
+  (let [n (count text)
+        c (nth text i)]
+    (if (or (= c \") (= c \'))
+      (read-quoted-attribute-value text i c)
+      (let [end (loop [j i]
+                  (if (and (< j n)
+                           (not (whitespace-char? (nth text j)))
+                           (not= \{ (nth text j))
+                           (not= \} (nth text j)))
+                    (recur (inc j))
+                    j))]
+        (when (> end i)
+          [(subs text i end) end])))))
+
+(defn- parse-attribute-pairs [content]
+  (let [n (count content)]
+    (loop [i 0 pairs []]
+      (let [i (skip-whitespace content i)]
+        (if (>= i n)
+          pairs
+          (let [c (nth content i)
+                result
+                (if (or (= c \#) (= c \.))
+                  (when-let [[value next-i] (read-attribute-token content (inc i) #{})]
+                    [(if (= c \#) "id" "class") value next-i])
+                  (when-let [[attr next-i] (read-attribute-token content i #{\=})]
+                    (when (re-matches attribute-name attr)
+                      (let [eq-i (skip-whitespace content next-i)]
+                        (when (and (< eq-i n) (= \= (nth content eq-i)))
+                          (let [value-i (skip-whitespace content (inc eq-i))]
+                            (when (< value-i n)
+                              (when-let [[value end-i] (read-attribute-value content value-i)]
+                                [attr value end-i]))))))))]
+            (if result
+              (let [[attr value next-i] result]
+                (recur next-i (conj pairs [attr value])))
+              nil)))))))
+
+(defn- combine-attributes [pairs]
+  (let [[order values]
+        (reduce
+          (fn [[order values] [attr value]]
+            (let [key (string/lower-case attr)]
+              (if (= key "class")
+                (let [combined (string/trim (if (contains? values key)
+                                              (str (get values key) " " value)
+                                              value))]
+                  [(if (contains? values key) order (conj order attr))
+                   (assoc values key combined)])
+                [(if (contains? values key) order (conj order attr))
+                 (assoc values key value)])))
+          [[] {}] pairs)]
+    (mapv (fn [attr] [attr (get values (string/lower-case attr))]) order)))
+
+(defn- parse-attribute-block [text]
+  (let [trimmed (string/trim text)]
+    (when (and (string/starts-with? trimmed "{")
+               (string/ends-with? trimmed "}"))
+      (let [pairs (parse-attribute-pairs (subs trimmed 1 (dec (count trimmed))))]
+        (when (some? pairs)
+          (combine-attributes pairs))))))
+
+(defn- trailing-attribute-block
+  "Split a trailing Pandoc-style `{...}` attribute block from `text`.
+  Returns `[prefix attrs]` when a valid block is present, nil otherwise."
+  [text]
+  (let [text (string/trim text)
+        n (count text)]
+    (when (and (> n 0) (= \} (nth text (dec n))))
+      (loop [i (dec n)]
+        (when (>= i 0)
+          (if (and (= \{ (nth text i))
+                   (or (zero? i) (whitespace-char? (nth text (dec i)))))
+            (if-let [attrs (parse-attribute-block (subs text i))]
+              [(string/trim (subs text 0 i)) attrs]
+              (recur (dec i)))
+            (recur (dec i))))))))
+
+(defn- attribute-block-line [line]
+  (when line
+    (let [trimmed (string/trim line)]
+      (when (string/starts-with? trimmed "{")
+        (parse-attribute-block trimmed)))))
+
+(def ^:private reference-title
+  #"^(?:\".*\"|'.*'|\(.*\))$")
 
 (defn parse-reference-link [line]
   (let [trimmed (string/trim line)]
     (when-let [link (reference trimmed)]
       (let [[url tail] (parse-reference trimmed (count link))
-            [_ title suffix] (when tail (re-find title-and-attributes tail))
-            attrs (when tail (parse-attributes (string/triml (or suffix tail))))]
+            [prefix attrs] (if tail
+                             (if-let [[prefix attrs] (trailing-attribute-block tail)]
+                               [prefix attrs]
+                               [tail nil])
+                             [nil nil])
+            title (when (and (seq prefix) (re-matches reference-title prefix))
+                    prefix)
+            attrs (when (or (nil? prefix) (string/blank? prefix) title)
+                    attrs)]
         [(subs link 0 (dec (count link))) [url title attrs]]))))
 
 (defn- quoted-title [title]
@@ -219,12 +330,15 @@
   (loop [[line & more] lines refs {}]
     (if line
       (if-let [[id [url title attrs]] (parse-reference-link line)]
-        (let [continued (take-while some? (map continuation-attributes more))
-              attrs (into (or attrs []) cat continued)
+        (let [[attrs more] (if (nil? attrs)
+                             (if-let [continuation (attribute-block-line (first more))]
+                               [continuation (rest more)]
+                               [nil more])
+                             [attrs more])
               ;; Only a number travels through the Markdown transformers, so
               ;; neither the reference label nor the attributes can be rewritten.
               attr-id (when (seq attrs) (str (count (:attributes refs))))]
-          (recur (drop (count continued) more)
+          (recur more
                  (if attr-id
                    (-> refs
                        (assoc id [url (quoted-title title) attr-id])
@@ -265,10 +379,11 @@
     (or (nil? references) (in-code? state))
     [text state]
 
-    (or (:reference-continuation? state) (reference (string/trim text)))
-    ["" (if (continuation-attributes (:next-line state))
-          (assoc state :skip-next-line? true :reference-continuation? true)
-          (dissoc state :reference-continuation?))]
+    (reference (string/trim text))
+    (let [[_ [_ _ attrs]] (parse-reference-link (string/trim text))]
+      ["" (if (and (nil? attrs) (some? (attribute-block-line (:next-line state))))
+            (assoc state :skip-next-line? true)
+            state)])
 
     :else
     (freeze-links references text state)))
