@@ -15,7 +15,7 @@
 (def attribute-token
   "Pattern of the marker that holds the place of configured attributes in a tag
   until markdown.links/render-attributes puts them there."
-  (str escape-delimiter "(a|img):(title|id)?" escape-delimiter))
+  (str escape-delimiter "(a|img):(title|id)?(?::([0-9]+))?" escape-delimiter))
 
 (defn- unused-token
   "A token that is not in `frozen` yet. Thawing removes entries and can leave

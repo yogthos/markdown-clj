@@ -589,6 +589,91 @@
                          :reference-links? true
                          :attributes {:img {:loading "lazy" :src "other" :alt "other"}}))))
 
+(deftest reference-attributes
+  (testing "implicit image and link references with Pandoc attribute blocks"
+    (is (= (str "<p>This is a formatted <img src=\"http://foo.com/penguin.jpg\" alt=\"penguin_image\""
+                " title=\"penguin\" class=\"img-responsive center-block\" /> image and a "
+                "<a href='http://foo.com/penguin.html' title='Penguins' rel=\"external nofollow\""
+                " style=\"color: red;\">penguin_link</a> link with attributes.</p>")
+           (entry-function
+             (str "This is a formatted ![penguin_image][] image and a [penguin_link][] link with attributes.\n\n"
+                  "[penguin_image]: http://foo.com/penguin.jpg \"penguin\" {.img-responsive .center-block}\n"
+                  "[penguin_link]: http://foo.com/penguin.html \"Penguins\" {rel=\"external nofollow\" style=\"color: red;\"}")
+             :reference-links? true))))
+  (testing "an attribute block can be on the line after the definition"
+    (is (= "<p><a href='/p' title='Page' class=\"wide\" rel=\"external\">read</a></p>"
+           (entry-function "[read][id]\n\n[id]: /p \"Page\"\n  {.wide rel=\"external\"}"
+                           :reference-links? true)))
+    (is (= "<p><a href='/p' class=\"wide\">read</a></p>"
+           (entry-function "[read][id]\n\n[id]: /p\n{.wide}"
+                           :reference-links? true))))
+  (testing "explicit references share escaped values without applying Markdown to them"
+    (is (= (str "<p><a href='/p' title='A &amp; B' data-note=\"&lt;&amp;&gt;&quot;  **x**\" class=\"a--b\">read</a> "
+                "<img src=\"/p\" alt=\"photo\" title='A &amp; B' data-note=\"&lt;&amp;&gt;&quot;  **x**\" class=\"a--b\" /></p>")
+           (entry-function "[read][my-id] ![photo][my-id]\n\n[my-id]: /p 'A & B' {data-note='<&>\"  **x**' .a--b}"
+                           :reference-links? true))))
+  (testing "parentheses and an equals sign stay in the title"
+    (let [definition "\n\n[id]: /p (Install (Linux) version=2)"]
+      (is (= "<p><a href='/p' title='Install (Linux) version=2'>read</a></p>"
+             (entry-function (str "[read][id]" definition) :reference-links? true)))
+      (is (= (str "<p><a href='/p' title='Install (Linux) version=2' class=\"guide\">read</a> "
+                  "<img src=\"/p\" alt=\"map\" title=\"Install (Linux) version=2\" class=\"guide\" /></p>")
+             (entry-function (str "[read][id] ![map][id]" definition " {.guide}")
+                             :reference-links? true))))
+    (is (= "<p><a href='/p' title='Install (Linux) version=&quot;2&quot;' class=\"guide\">read</a></p>"
+           (entry-function "[read][id]\n\n[id]: /p (Install (Linux) version=\"2\") {.guide}"
+                           :reference-links? true))))
+  (testing "a parenthesis inside an attribute does not end the title"
+    (let [attrs " data-note=\"set (auto) mode=&#39;auto&#39; here\" class=\"badge\""]
+      (is (= (str "<p><a href='/logo' title='My title'" attrs ">logo</a> "
+                  "<img src=\"/logo\" alt=\"logo\" title=\"My title\"" attrs " /></p>")
+             (entry-function (str "[logo][] ![logo][]\n\n[logo]: /logo (My title) "
+                                  "{data-note=\"set (auto) mode='auto' here\" .badge}")
+                             :reference-links? true)))))
+  (testing "adding attributes preserves existing entities in link and image titles"
+    (doseq [[suffix expected] [["" ""] [" {.wide}" " class=\"wide\""]]]
+      (is (= (str "<p><a href='/p' title='A &amp; B'" expected ">read</a> "
+                  "<img src=\"/p\" alt=\"photo\" title=\"A &amp; B\"" expected " /></p>")
+             (entry-function (str "[read][id] ![photo][id]\n\n[id]: /p \"A &amp; B\"" suffix)
+                             :reference-links? true)))))
+  (testing "an explicit image reference can have empty alt text"
+    (is (= "<p><img src=\"/logo.svg\" alt=\"\" title=\"Logo\" class=\"brand\" /></p>"
+           (entry-function "![][logo]\n\n[logo]: /logo.svg \"Logo\" {.brand}"
+                           :reference-links? true))))
+  (testing "image references in fenced code stay literal"
+    (doseq [example ["![][logo]" "![logo][]" "![a][logo]"]
+            fence ["\n```" ""]] ; a block can also run to the end of the text
+      (is (= (str "<pre><code>" example "\n</code></pre>")
+             (entry-function (str "[logo]: /logo\n\n```\n" example fence)
+                             :reference-links? true :codeblock-no-escape? true)))))
+  (testing "the tag and reference take precedence over defaults"
+    (is (= (str "<p><a href='/p' title='Page' rel=\"external\" target=\"_blank\">read</a> "
+                "<img src=\"pic\" alt=\"photo\" class=\"small\" loading=\"lazy\" /></p>")
+           (entry-function (str "[read][x] ![photo][y]\n\n"
+                                "[x]: /p (Page) {rel=\"external\" HREF=\"other\" title=\"other\"}\n"
+                                "[y]: pic {.small src=\"other\" ALT=\"other\"}")
+                           :reference-links? true
+                           :attributes {:a {:REL "default" :target "_blank"}
+                                        :img {:class "default" :loading "lazy"}}))))
+  (testing "Pandoc attribute shorthands, quoting, and duplicates"
+    (is (= (str "<p><a href='/p' id=\"two\" class=\"a b c d e\" "
+                "data-note=\"a } b&quot;c\" width=\"30\" height=\"20px\">read</a></p>")
+           (entry-function
+             (str "[read][id]\n\n[id]: /p {#one #two .a .b class=\"c d\" "
+                  "data-note=\"a } b\\\"c\" .e width=30 height=20px}")
+             :reference-links? true))))
+  (testing "an empty attribute block adds no attributes"
+    (is (= "<p><a href='/p'>read</a></p>"
+           (entry-function "[read][id]\n\n[id]: /p {}" :reference-links? true))))
+  (testing "disallowed addresses cannot supply attributes"
+    (is (= "<p><a>read</a> <img alt=\"photo\" /></p>"
+           (entry-function "[read][id] ![photo][id]\n\n[id]: javascript:test \"Title\" {.other}"
+                           :reference-links? true))))
+  (testing "an indented code block is not a continuation"
+    (is (= "<p><a href='/p' title='Page' rel=\"external\">read</a></p><pre><code>some code</code></pre>"
+           (entry-function "[read][x]\n\n[x]: /p \"Page\" {rel=\"external\"}\n    some code"
+                           :reference-links? true)))))
+
 (deftest link-protocols
   (is (= "<p><a>click me</a></p>"
          (entry-function "[click me](javascript:window.onerror=alert;throw%20document.URL)")))

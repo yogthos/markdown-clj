@@ -15,34 +15,41 @@
 (def ^:private attribute-escapes
   {\& "&amp;" \< "&lt;" \> "&gt;" \" "&quot;" \' "&#39;"})
 
-(defn- extra-attributes
-  "Render configured attributes, skipping names already supplied by the tag."
-  [state tag reserved]
-  (when-let [attrs (get (:attributes state) tag)]
-    (let [reserved (conj (case tag :a #{"href"} :img #{"src" "alt"}) reserved)]
-      (string/join
-        (for [[k v] attrs
-              :when (and (some? v) (or (keyword? k) (string? k)))
-              :let [attr (name k)]
-              :when (and (re-matches #"[a-zA-Z_:][a-zA-Z0-9_:.-]*" attr)
-                         (not (reserved (string/lower-case attr))))]
-          (str " " attr "=\"" (string/escape (str v) attribute-escapes) "\""))))))
+(def ^:private attribute-name #"[a-zA-Z_:][a-zA-Z0-9_:.-]*")
 
-(defn tag-end [state tag & [reserved]]
+(defn- extra-attributes
+  "Keep generated attributes first, then those on the reference, then defaults."
+  [state tag reserved attr-id]
+  (let [attrs (concat (get-in state [:references :attributes attr-id])
+                      (get-in state [:attributes tag]))
+        reserved (conj (case tag :a #{"href"} :img #{"src" "alt"}) reserved)]
+    (second
+      (reduce
+        (fn [[seen html :as result] [k v]]
+          (let [attr (when (or (keyword? k) (string? k)) (name k))]
+            (if (and (some? v) attr (re-matches attribute-name attr)
+                     (not (seen (string/lower-case attr))))
+              [(conj seen (string/lower-case attr))
+               (str html " " attr "=\"" (string/escape (str v) attribute-escapes) "\"")]
+              result)))
+        [reserved ""] attrs))))
+
+(defn tag-end [state tag & [reserved attr-id]]
   ;; Keep the original opening tag intact for the dash transformer. Insert
   ;; configured attributes only after Markdown processing is finished.
   (str (if (= tag :img) " />" ">")
-       (when (seq (get-in state [:attributes tag]))
-         (str escape-delimiter (name tag) ":" reserved escape-delimiter))))
+       (when (or attr-id (seq (get-in state [:attributes tag])))
+         (str escape-delimiter (name tag) ":" reserved
+              (when attr-id (str ":" attr-id)) escape-delimiter))))
 
 (def ^:private marked-tag-end
   (re-pattern (str "( />|>)" attribute-token)))
 
 (defn render-attributes [text state]
-  [(if (:attributes state)
+  [(if (or (:attributes state) (:attributes (:references state)))
      (string/replace text marked-tag-end
-                     (fn [[_ end tag reserved]]
-                       (str (extra-attributes state (keyword tag) reserved) end)))
+                     (fn [[_ end tag reserved attr-id]]
+                       (str (extra-attributes state (keyword tag) reserved attr-id) end)))
      text)
    state])
 
@@ -171,22 +178,183 @@
       (string/trim)
       (string/split #"\s+" 2)))
 
+(defn- whitespace-char? [c]
+  (contains? #{\space \tab \newline \return} c))
+
+(defn- skip-whitespace [text i]
+  (let [n (count text)]
+    (loop [i i]
+      (if (and (< i n) (whitespace-char? (nth text i)))
+        (recur (inc i))
+        i))))
+
+(defn- read-attribute-token
+  "Read a token from `text` starting at `i`, stopping at whitespace, braces,
+  or any character in `stop-chars`."
+  [text i stop-chars]
+  (let [n (count text)
+        end (loop [j i]
+              (if (and (< j n)
+                       (not (whitespace-char? (nth text j)))
+                       (not (contains? stop-chars (nth text j)))
+                       (not= \{ (nth text j))
+                       (not= \} (nth text j)))
+                (recur (inc j))
+                j))]
+    (when (> end i)
+      [(subs text i end) end])))
+
+(defn- read-quoted-attribute-value [text i quote]
+  (let [n (count text)]
+    (loop [j (inc i) buf []]
+      (when (< j n)
+        (let [c (nth text j)]
+          (cond
+            (= c \\) (when (< (inc j) n)
+                       (recur (+ j 2) (conj buf (nth text (inc j)))))
+            (= c quote) [(apply str buf) (inc j)]
+            :else (recur (inc j) (conj buf c))))))))
+
+(defn- read-attribute-value [text i]
+  (let [n (count text)
+        c (nth text i)]
+    (if (or (= c \") (= c \'))
+      (read-quoted-attribute-value text i c)
+      (let [end (loop [j i]
+                  (if (and (< j n)
+                           (not (whitespace-char? (nth text j)))
+                           (not= \{ (nth text j))
+                           (not= \} (nth text j)))
+                    (recur (inc j))
+                    j))]
+        (when (> end i)
+          [(subs text i end) end])))))
+
+(defn- parse-attribute-pairs [content]
+  (let [n (count content)]
+    (loop [i 0 pairs []]
+      (let [i (skip-whitespace content i)]
+        (if (>= i n)
+          pairs
+          (let [c (nth content i)
+                result
+                (if (or (= c \#) (= c \.))
+                  (when-let [[value next-i] (read-attribute-token content (inc i) #{})]
+                    [(if (= c \#) "id" "class") value next-i])
+                  (when-let [[attr next-i] (read-attribute-token content i #{\=})]
+                    (when (re-matches attribute-name attr)
+                      (let [eq-i (skip-whitespace content next-i)]
+                        (when (and (< eq-i n) (= \= (nth content eq-i)))
+                          (let [value-i (skip-whitespace content (inc eq-i))]
+                            (when (< value-i n)
+                              (when-let [[value end-i] (read-attribute-value content value-i)]
+                                [attr value end-i]))))))))]
+            (if result
+              (let [[attr value next-i] result]
+                (recur next-i (conj pairs [attr value])))
+              nil)))))))
+
+(defn- combine-attributes [pairs]
+  (let [[order values]
+        (reduce
+          (fn [[order values] [attr value]]
+            (let [key (string/lower-case attr)]
+              (if (= key "class")
+                (let [combined (string/trim (if (contains? values key)
+                                              (str (get values key) " " value)
+                                              value))]
+                  [(if (contains? values key) order (conj order attr))
+                   (assoc values key combined)])
+                [(if (contains? values key) order (conj order attr))
+                 (assoc values key value)])))
+          [[] {}] pairs)]
+    (mapv (fn [attr] [attr (get values (string/lower-case attr))]) order)))
+
+(defn- parse-attribute-block [text]
+  (let [trimmed (string/trim text)]
+    (when (and (string/starts-with? trimmed "{")
+               (string/ends-with? trimmed "}"))
+      (let [pairs (parse-attribute-pairs (subs trimmed 1 (dec (count trimmed))))]
+        (when (some? pairs)
+          (combine-attributes pairs))))))
+
+(defn- trailing-attribute-block
+  "Split a trailing Pandoc-style `{...}` attribute block from `text`.
+  Returns `[prefix attrs]` when a valid block is present, nil otherwise."
+  [text]
+  (let [text (string/trim text)
+        n (count text)]
+    (when (and (> n 0) (= \} (nth text (dec n))))
+      (loop [i (dec n)]
+        (when (>= i 0)
+          (if (and (= \{ (nth text i))
+                   (or (zero? i) (whitespace-char? (nth text (dec i)))))
+            (if-let [attrs (parse-attribute-block (subs text i))]
+              [(string/trim (subs text 0 i)) attrs]
+              (recur (dec i)))
+            (recur (dec i))))))))
+
+(defn- attribute-block-line [line]
+  (when line
+    (let [trimmed (string/trim line)]
+      (when (string/starts-with? trimmed "{")
+        (parse-attribute-block trimmed)))))
+
+(def ^:private reference-title
+  #"^(?:\".*\"|'.*'|\(.*\))$")
+
 (defn parse-reference-link [line]
   (let [trimmed (string/trim line)]
     (when-let [link (reference trimmed)]
-      [(subs link 0 (dec (count link))) (parse-reference trimmed (inc (count link)))])))
+      (let [[url tail] (parse-reference trimmed (count link))
+            [prefix attrs] (if tail
+                             (if-let [[prefix attrs] (trailing-attribute-block tail)]
+                               [prefix attrs]
+                               [tail nil])
+                             [nil nil])
+            title (when (and (seq prefix) (re-matches reference-title prefix))
+                    prefix)
+            attrs (when (or (nil? prefix) (string/blank? prefix) title)
+                    attrs)]
+        [(subs link 0 (dec (count link))) [url title attrs]]))))
+
+(defn- quoted-title [title]
+  (when title
+    (let [quote (if (= \( (first title)) \" (first title))
+          text (subs title 1 (dec (count title)))
+          ;; Leave named and numeric character references in the title intact.
+          text (string/replace text #"&(?!(?:[a-zA-Z][a-zA-Z0-9]*|#\d+|#[xX][a-fA-F0-9]+);)" "&amp;")]
+      (str quote (string/escape text (dissoc attribute-escapes \&)) quote))))
 
 (defn parse-references [lines]
-  (into {} (map parse-reference-link lines)))
+  (loop [[line & more] lines refs {}]
+    (if line
+      (if-let [[id [url title attrs]] (parse-reference-link line)]
+        (let [[attrs more] (if (nil? attrs)
+                             (if-let [continuation (attribute-block-line (first more))]
+                               [continuation (rest more)]
+                               [nil more])
+                             [attrs more])
+              ;; Only a number travels through the Markdown transformers, so
+              ;; neither the reference label nor the attributes can be rewritten.
+              attr-id (when (seq attrs) (str (count (:attributes refs))))]
+          (recur more
+                 (if attr-id
+                   (-> refs
+                       (assoc id [url (quoted-title title) attr-id])
+                       (assoc-in [:attributes attr-id] attrs))
+                   (assoc refs id (cond-> [url] title (conj title))))))
+        (recur more refs))
+      refs)))
 
 (defn replace-reference-link [references reference & [state]]
   (let [[title id] (string/split reference #"\]\s*" 2)
-        [link alt] (get references id)
+        [link alt attr-id] (get references id)
         allowed? (allowed-url? :a link state)
         alt (when allowed? alt)]
     (str "<a" (when allowed? (str " href='" link "'"))
          (when alt (str " title='" (subs alt 1 (dec (count alt))) "'"))
-         (tag-end state :a (when alt "title"))
+         (tag-end state :a (when alt "title") (when allowed? attr-id))
          (subs title 1) "</a>")))
 
 (defn freeze-links [references text state]
@@ -200,20 +368,30 @@
         #"\[[^\]]+\]\s*\[[a-zA-Z0-9 \-_\.:/\\]+\]"
         text))))
 
-(defn reference-link [text {:keys [code codeblock references] :as state}]
+(defn- in-code?
+  "The codeblock transformer clears its own flags at the end of the text, before
+  the reference transformers see the last line of a block that was left open."
+  [state]
+  (some state [:code :codeblock :unclosed-codeblock?]))
+
+(defn reference-link [text {:keys [references] :as state}]
   (cond
-    (or (nil? references) code codeblock)
+    (or (nil? references) (in-code? state))
     [text state]
 
     (reference (string/trim text))
-    ["" state]
+    (let [[_ [_ _ attrs]] (parse-reference-link (string/trim text))]
+      ["" (if (and (nil? attrs) (some? (attribute-block-line (:next-line state))))
+            (assoc state :skip-next-line? true)
+            state)])
 
     :else
     (freeze-links references text state)))
 
 (defn implicit-reference-link [text state]
-  (let [replacement-text (string/replace text #"\[([^\]]+)\]\[\]" "[$1][$1]")]
-    [replacement-text state]))
+  (if (in-code? state)
+    [text state]
+    [(string/replace text #"\[([^\]]+)\]\[\]" "[$1][$1]") state]))
 
 (defn footnote [text]
   (re-find #"^\[\^[a-zA-Z:0-9_-]+\]:" text))
@@ -263,12 +441,12 @@
     (let [[text state] (replace-all-footnote-links text state)]
       [text state])))
 
-(defn make-image-reference [src alt title & [state]]
+(defn make-image-reference [src alt title & [state attr-id]]
   (let [allowed? (allowed-url? :img src state)
         title (when allowed? title)]
     (str "<img" (when allowed? (str " src=\"" src "\"")) " alt=\"" (escape-quotes alt) "\""
          (when title (str " title=" (string/join title)))
-         (tag-end state :img (when title "title")))))
+         (tag-end state :img (when title "title") (when allowed? attr-id)))))
 
 (defn- freeze-alt
   "Escape the quotes in frozen parts of `alt` as well, and keep those parts
@@ -280,17 +458,17 @@
       (freeze-string (escape-quotes thawed) state))))
 
 (defn image-reference-link [text {:keys [references] :as state}]
-  (if (or (not (:reference-links? state)) (empty? references))
+  (if (or (in-code? state) (not (:reference-links? state)) (empty? references))
     [text state]
-    (let [matcher #"!\[([^\]]+)\]\s*(\[[a-zA-Z0-9 ]+\])"
+    (let [matcher #"!\[(?!\]\s*\[\])([^\]]*)\]\s*(\[[a-zA-Z0-9 \-_\.:/\\]*\])"
           matches (distinct (re-seq matcher text))]
       (loop [ms matches
              new-text text
              state state]
         (if (seq ms)
           (let [[m alt ref] (first ms)
+                [src title attr-id] (get references (if (= ref "[]") (str "[" alt "]") ref))
                 [alt state] (freeze-alt alt state)
-                refval (get references ref)
-                im (make-image-reference (first refval) alt (second refval) state)]
+                im (make-image-reference src alt title state attr-id)]
             (recur (rest ms) (string/replace new-text m im) state))
           [new-text state])))))
